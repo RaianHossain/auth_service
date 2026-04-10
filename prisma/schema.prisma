@@ -1,0 +1,73 @@
+// =============================================================================
+// PRISMA SCHEMA — AUTH SERVICE
+// =============================================================================
+// Supports both PostgreSQL and MySQL via DATABASE_PROVIDER env variable.
+// After changing DATABASE_PROVIDER, always re-run: npx prisma generate
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql" // Change to "mysql" if switching databases
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// User — minimal auth-only record. Profile data lives in other services.
+// The `id` (UUID) is the shared key across all microservices.
+// -----------------------------------------------------------------------------
+model User {
+  id        String   @id @default(uuid())
+  email     String?  @unique
+  phone     String?  @unique
+  isVerified Boolean @default(false)
+  isActive   Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  otps          Otp[]
+  refreshTokens RefreshToken[]
+
+  @@map("users")
+}
+
+// -----------------------------------------------------------------------------
+// Otp — one record per OTP request. Previous unused OTPs are invalidated
+// when a new one is requested. Stored as SHA-256 hash — never plain text.
+// -----------------------------------------------------------------------------
+model Otp {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hashedOtp  String
+  channel    String   // "email" | "sms"
+  identifier String   // the email address or phone number the OTP was sent to
+  attempts   Int      @default(0)
+  isUsed     Boolean  @default(false)
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  @@index([userId, channel, isUsed])
+  @@index([createdAt])
+  @@map("otps")
+}
+
+// -----------------------------------------------------------------------------
+// RefreshToken — stored as SHA-256 hash for security. On use, the old token
+// is revoked and a new one is issued (rotation). Reuse of a revoked token
+// triggers a full session wipe for that user.
+// -----------------------------------------------------------------------------
+model RefreshToken {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hashedToken String   @unique
+  isRevoked   Boolean  @default(false)
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([userId, isRevoked])
+  @@map("refresh_tokens")
+}
